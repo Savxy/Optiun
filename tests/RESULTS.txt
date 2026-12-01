@@ -1,0 +1,166 @@
+== 0. building the test tools
+  done
+
+== 1. every shader program compiles + links (desktop GL 4.3 and GLES 3.1 contexts)
+  [PASS] [port_gl] comp=out/port_gl/objectCulling.comp
+  [PASS] [port_gl] vert=out/port_gl/objectDrawing.vert frag=out/port_gl/objectDrawing.frag
+  [PASS] [port_gl] vert=out/port_gl/basic.vert frag=out/port_gl/basic.frag
+  [PASS] [port_gl] vert=out/port_gl/fullscreen.vert frag=out/port_gl/overdrawView.frag
+  [PASS] [port_gl] vert=out/port_gl/fullscreen.vert frag=out/port_gl/differenceMode.frag
+  [PASS] [port_gl_exp] comp=out/port_gl_exp/objectCulling.comp
+  [PASS] [port_gl_exp] vert=out/port_gl_exp/objectDrawing.vert frag=out/port_gl_exp/objectDrawing.frag
+  [PASS] [port_gl_exp] vert=out/port_gl_exp/basic.vert frag=out/port_gl_exp/basic.frag
+  [PASS] [port_gl_exp] vert=out/port_gl_exp/fullscreen.vert frag=out/port_gl_exp/overdrawView.frag
+  [PASS] [port_gl_exp] vert=out/port_gl_exp/fullscreen.vert frag=out/port_gl_exp/differenceMode.frag
+  [PASS] [port_es_pull] comp=out/port_es_pull/objectCulling.comp
+  [PASS] [port_es_pull] vert=out/port_es_pull/objectDrawing.vert frag=out/port_es_pull/objectDrawing.frag
+  [PASS] [port_es_pull] vert=out/port_es_pull/basic.vert frag=out/port_es_pull/basic.frag
+  [PASS] [port_es_pull] vert=out/port_es_pull/fullscreen.vert frag=out/port_es_pull/overdrawView.frag
+  [PASS] [port_es_pull] vert=out/port_es_pull/fullscreen.vert frag=out/port_es_pull/differenceMode.frag
+  [PASS] [port_es] comp=out/port_es/objectCulling.comp
+  [PASS] [port_es] vert=out/port_es/objectDrawing.vert frag=out/port_es/objectDrawing.frag
+  [PASS] [port_es] vert=out/port_es/basic.vert frag=out/port_es/basic.frag
+  [PASS] [port_es] vert=out/port_es/fullscreen.vert frag=out/port_es/overdrawView.frag
+  [PASS] [port_es] vert=out/port_es/fullscreen.vert frag=out/port_es/differenceMode.frag
+
+== 2. hardware requirements (active storage blocks in the linked GLES 3.1 programs)
+  Android path (expanded vertices):
+    objectCulling (compute)  active SSBO blocks: 12   active UBO blocks: 1
+    objectDrawing (vertex stage) active SSBO blocks:  0   active UBO blocks: 1
+  desktop design on ES (vertex pulling) for comparison - needs vertex-stage SSBOs, which Mali (0) and Adreno (4) cannot give:
+    objectCulling (compute)  active SSBO blocks: 14   active UBO blocks: 1
+    objectDrawing (vertex stage) active SSBO blocks:  5   active UBO blocks: 1
+  [PASS] the Android vertex stage declares no shader storage blocks
+
+== 3a. compute shader, vertex-pulling design: original desktop vs ported desktop vs ported GLES (bit-exact)
+s0_plain: 2885 sprites written, 6655 triangles emitted
+  orig_gl vs port_gl             IDENTICAL (bit-exact)
+  orig_gl vs port_es_pull        IDENTICAL (bit-exact)
+  port_gl vs port_es_pull        IDENTICAL (bit-exact)
+s1_flip_mid: 2928 sprites written, 6754 triangles emitted
+  orig_gl vs port_gl             IDENTICAL (bit-exact)
+  orig_gl vs port_es_pull        IDENTICAL (bit-exact)
+  port_gl vs port_es_pull        IDENTICAL (bit-exact)
+s2_flip_past: 2728 sprites written, 6369 triangles emitted
+  orig_gl vs port_gl             IDENTICAL (bit-exact)
+  orig_gl vs port_es_pull        IDENTICAL (bit-exact)
+  port_gl vs port_es_pull        IDENTICAL (bit-exact)
+s3_invisible: 2789 sprites written, 6423 triangles emitted
+  origfix_gl vs port_gl          IDENTICAL (bit-exact)
+  origfix_gl vs port_es_pull     IDENTICAL (bit-exact)
+  port_gl vs port_es_pull        IDENTICAL (bit-exact)
+  (info) orig vs orig-fixed      DIFFERENT -> RawSprite.color: 13 words differ, max rel err 45.6
+s4_inv_dead: 2737 sprites written, 6312 triangles emitted
+  origfix_gl vs port_gl          IDENTICAL (bit-exact)
+  origfix_gl vs port_es_pull     IDENTICAL (bit-exact)
+  port_gl vs port_es_pull        IDENTICAL (bit-exact)
+  (info) orig vs orig-fixed      IDENTICAL (bit-exact)
+s5_inv_flip: 2609 sprites written, 6148 triangles emitted
+  origfix_gl vs port_gl          IDENTICAL (bit-exact)
+  origfix_gl vs port_es_pull     IDENTICAL (bit-exact)
+  port_gl vs port_es_pull        IDENTICAL (bit-exact)
+  (info) orig vs orig-fixed      IDENTICAL (bit-exact)
+
+ALL IDENTICAL
+  [PASS] pulling-design outputs identical
+
+== 3b. compute shader, expanded-vertices design (Android): vertex stream vs an independent numpy reconstruction
+s0_plain: 6655 triangles (19965 vertices) emitted by the original pipeline
+  port_gl_exp  OK  uv+color bit-exact: True | position max error: 1 ulp | vertices written: 19965 (expected 19965) | draw commands == original: True
+  port_es      OK  uv+color bit-exact: True | position max error: 1 ulp | vertices written: 19965 (expected 19965) | draw commands == original: True
+  port_gl_exp vs port_es   IDENTICAL (bit-exact)
+s1_flip_mid: 6754 triangles (20262 vertices) emitted by the original pipeline
+  port_gl_exp  OK  uv+color bit-exact: True | position max error: 2 ulp | vertices written: 20262 (expected 20262) | draw commands == original: True
+  port_es      OK  uv+color bit-exact: True | position max error: 2 ulp | vertices written: 20262 (expected 20262) | draw commands == original: True
+  port_gl_exp vs port_es   IDENTICAL (bit-exact)
+s2_flip_past: 6369 triangles (19107 vertices) emitted by the original pipeline
+  port_gl_exp  OK  uv+color bit-exact: True | position max error: 1 ulp | vertices written: 19107 (expected 19107) | draw commands == original: True
+  port_es      OK  uv+color bit-exact: True | position max error: 1 ulp | vertices written: 19107 (expected 19107) | draw commands == original: True
+  port_gl_exp vs port_es   IDENTICAL (bit-exact)
+s3_invisible: 6423 triangles (19269 vertices) emitted by the original pipeline
+  port_gl_exp  OK  uv+color bit-exact: True | position max error: 2 ulp | vertices written: 19269 (expected 19269) | draw commands == original: True
+  port_es      OK  uv+color bit-exact: True | position max error: 2 ulp | vertices written: 19269 (expected 19269) | draw commands == original: True
+  port_gl_exp vs port_es   IDENTICAL (bit-exact)
+s4_inv_dead: 6312 triangles (18936 vertices) emitted by the original pipeline
+  port_gl_exp  OK  uv+color bit-exact: True | position max error: 1 ulp | vertices written: 18936 (expected 18936) | draw commands == original: True
+  port_es      OK  uv+color bit-exact: True | position max error: 1 ulp | vertices written: 18936 (expected 18936) | draw commands == original: True
+  port_gl_exp vs port_es   IDENTICAL (bit-exact)
+s5_inv_flip: 6148 triangles (18444 vertices) emitted by the original pipeline
+  port_gl_exp  OK  uv+color bit-exact: True | position max error: 1 ulp | vertices written: 18444 (expected 18444) | draw commands == original: True
+  port_es      OK  uv+color bit-exact: True | position max error: 1 ulp | vertices written: 18444 (expected 18444) | draw commands == original: True
+  port_gl_exp vs port_es   IDENTICAL (bit-exact)
+
+ALL EXPANDED-PATH CHECKS PASSED
+  [PASS] expanded vertex stream correct and identical on desktop GL and GLES
+
+== 4. full pipeline: compute -> indirect draw -> vertex/fragment, compared pixel by pixel (570x320, 46k triangles)
+    IndirectDrawer path: glDrawArraysIndirect loop
+    IndirectDrawer path: GL_EXT_multi_draw_indirect
+  reference render: 66400 of 182400 pixels touched by sprites (36.4%)
+  [PASS] ported desktop, vertex pulling                             identical to the original desktop render
+  [PASS] GLES, vertex pulling                                       identical to the original desktop render
+  [PASS] desktop, expanded vertices                                 identical to the original desktop render
+  [PASS] GLES, expanded vertices (loop of glDrawArraysIndirect)     identical to the original desktop render
+  [PASS] GLES, expanded + IndirectDrawer (loop)                     identical to the original desktop render
+  [PASS] GLES, expanded + IndirectDrawer (EXT multi-draw)           identical to the original desktop render
+
+== 5. GLES 3.1 requires a VAO for indirect draws (negative test)
+  [PASS] drawing without a VAO fails with GL_INVALID_OPERATION, as the spec says
+
+== 6. C++ header tests (BismuthGLES.hpp)
+1. shader assembly vs reference flattener (flatten.py)
+  [PASS] byte-identical to reference for 24 shader variants
+  [PASS] ES prelude: #version 310 es + expanded vertices enabled
+  [PASS] missing include reports an error
+  [PASS] circular includes terminate (each file expanded once)
+  [PASS] CRLF normalised, ARB include extension dropped
+2. capability check with simulated GPUs
+  [PASS] Adreno-style limits (4 vertex SSBO blocks) accepted, multi-draw ext detected
+  [PASS] Mali-style limits (0 vertex SSBO blocks) accepted: the GLES path needs none
+  [PASS] exact minimum (12 compute blocks, 16 bindings) accepted
+  [PASS] 128 MB block -> 1 398 101 triangles fit in the expanded vertex buffer
+  [PASS] ES 3.0 is rejected
+  [PASS] ES 3.1 spec-minimum limits (4 blocks) are rejected with a clear reason
+  [PASS] 10 compute blocks is rejected
+  [PASS] only 8 SSBO binding points is rejected
+  [PASS] no context is rejected without crashing
+3. work group heuristics
+  [PASS] Mali-G52 MC2 (Helio G85) -> 2 cores x 16 lanes = 32
+  [PASS] Mali-G78 MP20 -> 640 lanes
+  [PASS] Mali-G710 MC10 -> 320 lanes
+  [PASS] Mali-G76 MP12 -> 288, Mali-G72 MP3 -> 36
+  [PASS] G720 is not mistaken for G72, G710 not for G71
+  [PASS] unknown GPUs report 0
+  [PASS] Mali-G52 MC2: 2.5 x 32 = 80 work groups (80 draw calls without multi-draw)
+  [PASS] 2.5 x 640 = 1600 groups with multi-draw
+  [PASS] capped at 128 without multi-draw (one GL call per group)
+  [PASS] unknown GPU falls back to 256 cores -> 640 groups
+  [PASS] user setting `gpu_core_count` wins
+  [PASS] never exceeds GL_MAX_COMPUTE_WORK_GROUP_COUNT
+4. real GLES 3.1 context (Mesa llvmpipe)
+  [PASS] ES 3.1 context created
+  [PASS] all mandatory entry points resolved
+    OpenGL ES 3.2 Mesa 25.2.8-0ubuntu0.24.04.4 | llvmpipe (LLVM 20.1.2, 256 bits)
+    vertex SSBO 16, compute SSBO 16, bindings 80, groupsX 65535, block size 134217728, multi-draw ext: yes
+  [PASS] capabilities accepted
+  [PASS] setExpandedVertexBuffer restores the caller's VAO and array buffer
+
+ALL TESTS PASSED (0 failures)
+  [PASS] header tests
+
+== 7. tools/rename_optiun.py on the author's real mod.json / about.md
+    mod.json: gd.android = 2.2091, id = tester.optiun, name = optiun, developers = ['Tester', 'IliasHDZ']
+    about.md: credit note appended
+  [PASS] id is tester.optiun
+  [PASS] name is optiun
+  [PASS] developers keep the upstream credit
+  [PASS] gd.android added, gd.win kept
+  [PASS] settings, resources, dependencies untouched
+  [PASS] credit note appended exactly once
+
+== 8. the C++ side of shared.h still compiles, and OutVertex has the layout the vertex attributes expect
+  [PASS] original shared.h parses as C++ (stub common.hpp)
+  [PASS] ported shared.h parses as C++; sizeof(OutVertex)==32, offsets 0/8/16, sizeof(DrawCommand)==16
+
+ALL VALIDATIONS PASSED
+exit code: 0

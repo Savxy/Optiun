@@ -1,0 +1,453 @@
+### colorChannelBuffer.h
+--- a/colorChannelBuffer.h
++++ b/colorChannelBuffer.h
+@@ -22,7 +22,7 @@
+ #ifdef GLSL
+ 
+ vec4 getColorChannelColor(uint colorChannel) {
+-    return unpackUnorm4x8(u_channelColors[colorChannel]);
++    return bismuth_unpackUnorm4x8(u_channelColors[colorChannel]);
+ }
+ 
+ #endif // GLSL
+\ No newline at end of file
+
+### hsv.h
+--- a/hsv.h
++++ b/hsv.h
+@@ -55,14 +55,14 @@
+ 
+ HSVStruct readHSV(PackedHSV packedHsv) {
+     HSVStruct hsv;
+-    hsv.hue = unpackHalf2x16(packedHsv.hueAndFlags).x / 360.0;
++    hsv.hue = bismuth_unpackHalf2x16(packedHsv.hueAndFlags).x / 360.0;
+ 
+-    vec2 satAndVal = unpackHalf2x16(packedHsv.satAndVal);
++    vec2 satAndVal = bismuth_unpackHalf2x16(packedHsv.satAndVal);
+     hsv.sat = satAndVal.x;
+     hsv.val = satAndVal.y;
+ 
+-    hsv.satAdd = (packedHsv.hueAndFlags & HSV_SAT_ADD) != 0;
+-    hsv.valAdd = (packedHsv.hueAndFlags & HSV_VAL_ADD) != 0;
++    hsv.satAdd = (packedHsv.hueAndFlags & uint(HSV_SAT_ADD)) != 0u;
++    hsv.valAdd = (packedHsv.hueAndFlags & uint(HSV_VAL_ADD)) != 0u;
+ 
+     return hsv;
+ }
+@@ -74,8 +74,8 @@
+ HSVStruct getMultipliedHSV(HSVStruct hsv, float factor) {
+     HSVStruct ret;
+     ret.hue = hsv.hue * factor;
+-    ret.sat = hsv.satAdd ? hsv.sat * factor : hsv.sat * factor + (1.f - factor);
+-    ret.val = hsv.valAdd ? hsv.val * factor : hsv.val * factor + (1.f - factor);
++    ret.sat = hsv.satAdd ? hsv.sat * factor : hsv.sat * factor + (1.0 - factor);
++    ret.val = hsv.valAdd ? hsv.val * factor : hsv.val * factor + (1.0 - factor);
+     ret.satAdd = hsv.satAdd;
+     ret.valAdd = hsv.valAdd;
+     return ret;
+
+### objectCulling.comp
+--- a/objectCulling.comp
++++ b/objectCulling.comp
+@@ -20,12 +20,12 @@
+ };
+ 
+ //// GLOBALS ////
+-uint objectFlags;
++int  objectFlags;   // int (not uint): compared against the shared int OBJECT_FLAG_* macros
+ uint objectIndex;
+-uint spriteType;
++int  spriteType;    // int (not uint): compared against the shared int SPRITE_TYPE_* macros
+ vec2 objectPosition;
+ vec2 vertexOffset;
+-uint culledIndexBufferOutputIndex = 0;
++uint culledIndexBufferOutputIndex = 0u;
+ 
+ //// HELPER FUNCTION PREDECLARATIONS ////
+ bool isObjectOnScreen();
+@@ -61,7 +61,7 @@
+         objectLocalTransform = state.localTransform;
+ 
+     if (object.rotationSpeed != 0.0) // TODO: Just supply rotation speed in radians instead
+-        objectLocalTransform = rotationMatrix(-object.rotationSpeed * u_timer / 180 * PI) * objectLocalTransform;
++        objectLocalTransform = rotationMatrix(-object.rotationSpeed * u_timer / 180.0 * PI) * objectLocalTransform;
+ 
+     if ((objectFlags & OBJECT_FLAG_USES_AUDIO_SCALE) != 0)
+         objectLocalTransform = scaleMatrix(vec2(calculateAudioScale())) * objectLocalTransform;
+@@ -77,9 +77,9 @@
+     }
+ 
+     //// CALCULATE OBJECT COLOR ////
+-    uint colorChannel;
++    uint colorChannel = 0u;
+ 
+-    spriteType = sprite.spriteType;
++    spriteType = int(sprite.spriteType);
+ 
+     switch (spriteType) {
+     case SPRITE_TYPE_GLOW:
+@@ -90,10 +90,10 @@
+     }
+ 
+     vec4 color;
+-    if (colorChannel == COLOR_CHANNEL_LIGHTER) {
++    if (colorChannel == uint(COLOR_CHANNEL_LIGHTER)) {
+         color = getColorChannelColor(object.baseColorChannelId);
+         
+-        if (state.pulseIndex != 0)
++        if (state.pulseIndex != 0u)
+             color = applyPulseEntries(color, state.pulseIndex, true);
+ 
+         if ((objectFlags & OBJECT_FLAG_HAS_BASE_HSV) != 0)
+@@ -110,11 +110,11 @@
+     } else {
+         color = getColorChannelColor(colorChannel);
+         
+-        if (state.pulseIndex != 0)
++        if (state.pulseIndex != 0u)
+             color = applyPulseEntries(color, state.pulseIndex, spriteType != SPRITE_TYPE_DETAIL);
+     }
+ 
+-    vec4 opacityValues = unpackUnorm4x8(object.opacityValues);
++    vec4 opacityValues = bismuth_unpackUnorm4x8(object.opacityValues);
+ 
+     float opacity           = opacityValues.x;
+     float blackChildOpacity = opacityValues.y;
+@@ -122,7 +122,7 @@
+ 
+     if (spriteType == SPRITE_TYPE_GLOW) {
+         if ((objectFlags & OBJECT_FLAG_HAS_STATIC_GLOW_COLOR) != 0)
+-            color = vec4(unpackUnorm4x8(object.staticGlowColor).rgb, color.a);
++            color = vec4(bismuth_unpackUnorm4x8(object.staticGlowColor).rgb, color.a);
+         else if ((objectFlags & OBJECT_FLAG_SPECIAL_GLOW_COLOR) != 0)
+             color = vec4(u_specialLightBGColor, color.a);
+ 
+@@ -150,6 +150,26 @@
+     if (color.a <= 0.0)
+         return;
+ 
++#ifdef BISMUTH_EXPANDED_VERTICES
++    //// WRITE THE FINAL VERTICES (GLES path) ////
++    // The vertex stage cannot read SSBOs on Mali/Adreno, so instead of writing triangle indices plus per-sprite
++    // data for the vertex shader to fetch, the final vertices are written here. Same maths as the original
++    // vertex shader: position + localTransform * positionOffset.
++    uint indexEnd = sprite.indexStart + sprite.indexCount;
++
++    for (uint i = sprite.indexStart; i < indexEnd; i++) {
++        for (uint k = 0u; k < 3u; k++) {
++            ObjectVertex vertex = u_verticies[i * 3u + k];
++
++            OutVertex outVertex;
++            outVertex.position = objectPosition + objectLocalTransform * vertex.positionOffset;
++            outVertex.texCoord = vertex.texCoord;
++            outVertex.color    = color;
++            u_outVertices[culledIndexBufferOutputIndex * 3u + k] = outVertex;
++        }
++        culledIndexBufferOutputIndex++;
++    }
++#else
+     //// SAVE DATA INTO RAW SPRITE BUFFER ////
+     RawSprite_position[spriteIndex] = objectPosition;
+     RawSprite_localTransform[spriteIndex] = objectLocalTransform;
+@@ -162,6 +182,7 @@
+         u_culledTriIndicies[culledIndexBufferOutputIndex] = i;//u_inputIndicies[i];
+         culledIndexBufferOutputIndex++;
+     }
++#endif
+ }
+ 
+ //// MAIN FUNCTION ////
+@@ -175,7 +196,7 @@
+         processSprite(i);
+ 
+     //// WRITE THE DRAW COMMAND ////
+-    u_drawCommands[workGroupIndex].count = (culledIndexBufferOutputIndex - workGroup.culledIndexBufferOutputIndex) * 3;
++    u_drawCommands[workGroupIndex].count = (culledIndexBufferOutputIndex - workGroup.culledIndexBufferOutputIndex) * 3u;
+ }
+ 
+ //// HELPER FUNCTIONS ////
+@@ -210,7 +231,7 @@
+ float getRelativeMod(float xPos, float left, float right, float offset) {
+     float halfCamWidth = u_cameraViewSize.x * 0.5;
+ 
+-    float result;
++    float result = 0.0; // was uninitialized in the original (undefined behaviour)
+     if (xPos > result + u_cameraPosition.x)
+         result = (halfCamWidth - (xPos - offset - u_cameraPosition.x - halfCamWidth)) * right;
+     else
+@@ -250,7 +271,7 @@
+ }
+ 
+ vec4 calculateInvisibleBlockColorAndOpacity(vec4 color) {
+-    if ((u_gameStateFlags & GAME_STATE_IS_PLAYER_DEAD) != 0) {
++    if ((u_gameStateFlags & uint(GAME_STATE_IS_PLAYER_DEAD)) != 0u) {
+         if (spriteType == SPRITE_TYPE_GLOW)
+             return vec4(u_specialLightBGColor, color.a);
+         return color;
+@@ -262,8 +283,8 @@
+         color.a *= opacity.x;
+     } else {
+         // Might have to do some of these calculations on the cpu instead
+-        vec3 colorBG  = getColorChannelColor(COLOR_CHANNEL_BG).rgb;
+-        vec3 colorLBG = getColorChannelColor(COLOR_CHANNEL_LBG).rgb;
++        vec3 colorBG  = getColorChannelColor(uint(COLOR_CHANNEL_BG)).rgb;
++        vec3 colorLBG = getColorChannelColor(uint(COLOR_CHANNEL_LBG)).rgb;
+ 
+         vec3 colorB;
+         if ((colorBG.r + colorBG.g + colorBG.b) >= (150.0 / 255.0))
+
+### objectDrawing.vert
+--- a/objectDrawing.vert
++++ b/objectDrawing.vert
+@@ -1,11 +1,30 @@
+ #extension GL_ARB_shading_language_include:require
+ 
++#if defined(GL_ES) || defined(BISMUTH_EXPANDED_VERTICES)
++#define BISMUTH_VERTEX_STAGE
++#endif
++
+ #include "shared.h"
+ 
+ //// VARIABLES TO BE TRANSFERED TO THE FRAGMENT SHADER ////
+ out vec2 t_texCoord;
+ out vec4 t_color;
+ 
++#ifdef BISMUTH_EXPANDED_VERTICES
++//// VERTEX ATTRIBUTES (GLES path) ////
++// The culling compute shader already expanded every visible triangle into final vertices (OutVertex in shared.h),
++// so this stage only reads ordinary vertex attributes: no shader storage buffers, which Mali/Adreno forbid here.
++layout (location = 0) in vec2 a_position;
++layout (location = 1) in vec2 a_texCoord;
++layout (location = 2) in vec4 a_color;
++
++void main() {
++    gl_Position = u_mvp * vec4(a_position, 0.0, 1.0);
++
++    t_color    = a_color;
++    t_texCoord = a_texCoord;
++}
++#else
+ //// VERTEX BUFFER ////
+ STORAGE_BUFFER(VERTEX_BUFFER_BINDING) VertexBuffer {
+     ObjectVertex u_verticies[];
+@@ -13,11 +32,11 @@
+ 
+ //// MAIN FUNCTION ////
+ void main() {
+-    uint vertexIndex = u_culledTriIndicies[gl_VertexID / 3] * 3 + gl_VertexID % 3;
++    uint vertexIndex = u_culledTriIndicies[gl_VertexID / 3] * 3u + uint(gl_VertexID % 3);
+ 
+     vec2 positionOffset = u_verticies[vertexIndex].positionOffset;
+     vec2 texCoord       = u_verticies[vertexIndex].texCoord;
+-    uint spriteIndex    = u_verticies[vertexIndex].spriteIndex;
++    uint spriteIndex    = uint(u_verticies[vertexIndex].spriteIndex);
+ 
+     vec2 vertexPos = RawSprite_position[spriteIndex] + RawSprite_localTransform[spriteIndex] * positionOffset;
+ 
+@@ -25,4 +44,5 @@
+ 
+     t_color    = RawSprite_color[spriteIndex];
+     t_texCoord = texCoord;
+-}
+\ No newline at end of file
++}
++#endif // BISMUTH_EXPANDED_VERTICES
+\ No newline at end of file
+
+### pulseEntryBuffer.h
+--- a/pulseEntryBuffer.h
++++ b/pulseEntryBuffer.h
+@@ -25,13 +25,13 @@
+ 
+     for (;; pulseIndex++) {
+         uint flags = u_pulseEntries[pulseIndex].flags;
+-        if (flags == 0)
++        if (flags == 0u)
+             break;
+ 
+-        if ((flags & PULSE_FLAG_IS_BASE_ONLY) != 0 && !isBaseColor)
++        if ((flags & uint(PULSE_FLAG_IS_BASE_ONLY)) != 0u && !isBaseColor)
+             continue;
+ 
+-        if ((flags & PULSE_FLAG_IS_DETAIL_ONLY) != 0 && isBaseColor)
++        if ((flags & uint(PULSE_FLAG_IS_DETAIL_ONLY)) != 0u && isBaseColor)
+             continue;
+ 
+         color = applyPulseEntry(color, u_pulseEntries[pulseIndex]);
+@@ -41,13 +41,15 @@
+ }
+ 
+ vec3 applyPulseEntry(vec3 color, PulseGroupEntry entry) {
+-    float value = PULSE_FLAG_GET_VALUE(entry.flags);
++    // GLSL ES has no implicit int -> uint conversions, so the shared (C++) macros
++    // PULSE_FLAG_GET_VALUE / PULSE_FLAG_GET_COLOR_CHANNEL are spelled out here with uint literals.
++    float value = float(entry.flags & 0xffffu) / 65535.0;
+ 
+-    if (value <= 0.0f)
++    if (value <= 0.0)
+         return color;
+ 
+-    if ((entry.flags & PULSE_FLAG_IS_HSV) != 0) {
+-        uint colorChannel = PULSE_FLAG_GET_COLOR_CHANNEL(entry.flags);
++    if ((entry.flags & uint(PULSE_FLAG_IS_HSV)) != 0u) {
++        uint colorChannel = (entry.flags >> 16) & 0x3ffu;
+ 
+         PackedHSV packedHsv;
+         packedHsv.hueAndFlags = entry.colorOrHSV;
+@@ -56,13 +58,13 @@
+         HSVStruct hsv = readHSV(packedHsv);
+ 
+         vec3 srcColor = color;
+-        if (colorChannel != 0)
++        if (colorChannel != 0u)
+             srcColor = getColorChannelColor(colorChannel).rgb;
+ 
+-        if (value == 1.0f)
++        if (value == 1.0)
+             return applyHSVStruct(hsv, vec4(srcColor, 1.0)).rgb;
+ 
+-        if ((entry.flags & PULSE_FLAG_IS_DYNAMIC_HSV) != 0)
++        if ((entry.flags & uint(PULSE_FLAG_IS_DYNAMIC_HSV)) != 0u)
+             hsv = getMultipliedHSV(hsv, value);
+ 
+         vec3 dstColor = applyHSVStruct(hsv, vec4(srcColor, 1.0)).rgb;
+@@ -70,7 +72,7 @@
+         return mix(color, dstColor, value);
+     }
+ 
+-    vec3 dstColor = unpackUnorm4x8(entry.colorOrHSV).rgb;
++    vec3 dstColor = bismuth_unpackUnorm4x8(entry.colorOrHSV).rgb;
+ 
+     return mix(color, dstColor, value);
+ }
+
+### shared.h
+--- a/shared.h
++++ b/shared.h
+@@ -91,6 +91,23 @@
+     );
+ }
+ 
++#ifdef GL_ES
++// GLSL ES declares unpackUnorm4x8() and unpackHalf2x16() as returning *mediump*, which is fp16 on most
++// mobile GPUs, and every expression built from that value is then evaluated in fp16 as well.
++// These highp versions keep the results identical to desktop GL on every GPU.
++highp vec4 bismuth_unpackUnorm4x8(highp uint p) {
++    return vec4(float(p & 0xffu), float((p >> 8) & 0xffu), float((p >> 16) & 0xffu), float(p >> 24)) / 255.0;
++}
++
++highp vec2 bismuth_unpackHalf2x16(highp uint p) {
++    highp vec2 v = unpackHalf2x16(p); // every half value is exactly representable, the problem is only what is done next
++    return v;
++}
++#else
++#define bismuth_unpackUnorm4x8(P) unpackUnorm4x8(P)
++#define bismuth_unpackHalf2x16(P) unpackHalf2x16(P)
++#endif
++
+ #define BITMAP_GET(B, I) ( ( (B)[(I) >> 5] >> ((I) & 0x1f) ) & 1 )
+ 
+ #define GET_LOW16(V)  ( (V)       & 0xffff )
+@@ -102,6 +119,7 @@
+ #define UNIFORM_BUFFER(BindingId_) layout (std140, binding = BindingId_) uniform
+ #define STORAGE_BUFFER(BindingId_) layout (std430, binding = BindingId_) buffer
+ 
++#ifndef GL_ES // GLSL ES forbids token pasting (##), even inside an unused #define
+ #define _SAO_VARS_AS_BUFFERS(BufferName_, Binding_, Type_, Name_) \
+     layout (std430, binding = Binding_) buffer Buffer_##BufferName_##_##Name_ { \
+         Type_ BufferName_##_##Name_[]; \
+@@ -109,6 +127,7 @@
+ 
+ #define SAO_BUFFER(Vars_, Name_) \
+     Vars_(Name_, _SAO_VARS_AS_BUFFERS)
++#endif
+ 
+ #endif // GLSL
+ 
+@@ -140,8 +159,28 @@
+     
+ #define PULSE_ENTRY_BUFFER_BINDING 15
+ 
++#if defined(GLSL) && defined(GL_ES)
++// GLSL ES does not allow token pasting (##), so SAO_BUFFER cannot be used there.
++// These are the exact declarations SAO_BUFFER(...) expands to on desktop GL.
++// KEEP IN SYNC with PRE_CULLED_SPRITE and RAW_SPRITE above.
++#ifndef BISMUTH_EXPANDED_VERTICES // per-sprite data is only needed by the vertex-pulling path
++layout (std430, binding = 12) buffer Buffer_RawSprite_color          { vec4 RawSprite_color[]; };
++layout (std430, binding = 13) buffer Buffer_RawSprite_position       { vec2 RawSprite_position[]; };
++layout (std430, binding = 14) buffer Buffer_RawSprite_localTransform { mat2 RawSprite_localTransform[]; };
++#endif
++
++#ifndef BISMUTH_VERTEX_STAGE
++layout (std430, binding = 10) buffer Buffer_PreCulledSprite_startPosition         { vec2 PreCulledSprite_startPosition[]; };
++layout (std430, binding = 11) buffer Buffer_PreCulledSprite_groupCombinationIndex { uint PreCulledSprite_groupCombinationIndex[]; };
++#endif
++#else
++#ifndef BISMUTH_EXPANDED_VERTICES
+ SAO_BUFFER(RAW_SPRITE, RawSprite)
++#endif
++#ifndef BISMUTH_VERTEX_STAGE
+ SAO_BUFFER(PRE_CULLED_SPRITE, PreCulledSprite)
++#endif
++#endif
+ 
+ struct ObjectVertex {
+     vec2 positionOffset;
+@@ -149,18 +188,56 @@
+     int  spriteIndex;
+ };
+ 
++/*
++    BISMUTH_EXPANDED_VERTICES (the GLES path, always enabled on Android)
++
++    Mali and Adreno drivers cannot read shader storage buffers in the vertex stage
++    (GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS is 0 on Mali, 4 on Adreno), so the vertex shader cannot pull
++    its data from SSBOs as it does on desktop. Instead the culling compute shader writes the final
++    vertices (3 per visible triangle) into this buffer, which is then drawn as an ordinary vertex buffer.
++
++    Vertex attribute layout when drawn:  position @0 (vec2), texCoord @8 (vec2), color @16 (vec4), stride 32.
++    The buffer takes binding 9, the slot of the triangle index buffer it replaces. It needs
++    3 * sizeof(OutVertex) bytes for every triangle that can be output (same capacity rule as before).
++*/
++struct OutVertex {
++    vec2 position;
++    vec2 texCoord;
++    vec4 color;
++};
++
++#ifdef BISMUTH_EXPANDED_VERTICES
++#ifndef BISMUTH_VERTEX_STAGE
++STORAGE_BUFFER(CULLED_TRI_INDEX_BUFFER) OutVertexBuffer {
++    OutVertex u_outVertices[];
++};
++
++// the compute shader reads the static mesh vertices itself now
++STORAGE_BUFFER(VERTEX_BUFFER_BINDING) VertexBuffer {
++    ObjectVertex u_verticies[];
++};
++#endif
++#else
+ STORAGE_BUFFER(CULLED_TRI_INDEX_BUFFER) CulledTriIndexBuffer {
+     uint u_culledTriIndicies[];
+ };
++#endif
+ 
++// The ES vertex stage defines BISMUTH_VERTEX_STAGE (see objectDrawing.vert) so that it only declares the
++// buffers it really reads. GLES drivers may count *declared* SSBO blocks against GL_MAX_VERTEX_SHADER_STORAGE_BLOCKS
++// (which can be as low as 0 on ES 3.1), so declaring the 13 shared blocks there would be a needless risk.
++#ifndef BISMUTH_VERTEX_STAGE
+ #include "colorChannelBuffer.h"
+ #include "groupStateBuffer.h"
+ #include "objectInfoBuffer.h"
++#endif
+ #include "gameStateBuffer.h"
+ #include "rawSpriteBuffer.h"
++#ifndef BISMUTH_VERTEX_STAGE
+ #include "inputSpriteBuffer.h"
+ #include "workGroupBuffer.h"
+ #include "pulseEntryBuffer.h"
++#endif
+ 
+ /*
+     This is the structure of the draw command to
+
